@@ -1,0 +1,79 @@
+name: Dependabot Auto-Merge
+
+# Mergt Dependabot-PRs, wenn alle Checks grün sind und jede Abhängigkeit
+# innerhalb derselben Hauptversion bleibt. Große Sprünge bleiben offen.
+# Docker-Images bleiben offen, weil die CI sie nicht baut.
+# Checkt keinen PR-Code aus und führt keinen aus.
+
+on:
+  workflow_run:
+    workflows: ["CI", "Secret-Scan"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.workflow_run.head_branch }}
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/') &&
+      !startsWith(github.event.workflow_run.head_branch, 'dependabot/docker/') &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      BASE: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Prüfen und mergen
+        run: |
+          set -euo pipefail
+          skip() { echo "::notice::Kein Auto-Merge: $1"; exit 0; }
+
+          pr=$(gh api "repos/$REPO/commits/$SHA/pulls" | jq -r --arg sha "$SHA" --arg base "$BASE" \
+            '[.[] | select(.state == "open" and .user.login == "dependabot[bot]" and .head.sha == $sha and .base.ref == $base)][0].number // empty')
+          [ -n "$pr" ] || skip "kein offener Dependabot-PR für $SHA"
+
+          commits=$(gh api "repos/$REPO/pulls/$pr/commits?per_page=100")
+          jq -e 'length == 1 and .[0].author.login == "dependabot[bot]" and .[0].commit.verification.verified' \
+            <<<"$commits" >/dev/null || skip "PR #$pr enthält fremde oder unsignierte Commits"
+          msg=$(jq -r '.[0].commit.message' <<<"$commits")
+
+          # Jede Abhängigkeit braucht ein "from X to Y" mit gleicher Hauptversion.
+          # "|| true": ohne Treffer soll der Lauf überspringen, nicht abbrechen.
+          deps=$(grep -E '^- dependency-name:' <<<"$msg" | sort -u | wc -l || true)
+          bumps=$(grep -E '^(Bumps|Updates) ' <<<"$msg" | grep -oE 'from v?[0-9][^ ]* to v?[0-9][^ ]*' || true)
+          count=$(grep -c . <<<"$bumps" || true)
+          { [ "$deps" -gt 0 ] && [ "$count" -ge "$deps" ]; } || skip "PR #$pr: Versionen nicht eindeutig lesbar"
+          while read -r _ from _ to; do
+            a=${from#v}; b=${to#v}
+            [ "${a%%.*}" = "${b%%.*}" ] || skip "PR #$pr: großer Sprung $from auf $to"
+          done <<<"$bumps"
+
+          for _ in $(seq 1 20); do
+            checks=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100")
+            status=$(gh api "repos/$REPO/commits/$SHA/status")
+            if jq -e 'any(.check_runs[]; .status == "completed" and (.conclusion | IN("success", "neutral", "skipped") | not))' <<<"$checks" >/dev/null ||
+               jq -e 'any(.statuses[]; .state | IN("failure", "error"))' <<<"$status" >/dev/null; then
+              skip "PR #$pr: ein Check ist rot"
+            fi
+            if jq -e '(.check_runs | length > 0) and all(.check_runs[]; .status == "completed")' <<<"$checks" >/dev/null &&
+               jq -e 'all(.statuses[]; .state == "success")' <<<"$status" >/dev/null; then
+              if gh api -X PUT "repos/$REPO/pulls/$pr/merge" -f merge_method=squash -f sha="$SHA" >/dev/null; then
+                echo "::notice::PR #$pr gemergt"
+                exit 0
+              fi
+              skip "PR #$pr ist nicht mergebar (Konflikt oder Branch-Schutz)"
+            fi
+            sleep 30
+          done
+          skip "PR #$pr: Checks nach 10 Minuten nicht fertig"
