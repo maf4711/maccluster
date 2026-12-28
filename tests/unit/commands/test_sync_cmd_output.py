@@ -7,6 +7,7 @@ conflict stats, transport) and the JSON run log must survive the flag.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -63,8 +64,10 @@ def _home(tmp_path: Path) -> Path:
     return home
 
 
-def _without_log_line(text: str) -> list[str]:
-    return [ln for ln in text.splitlines() if not ln.startswith("log=")]
+def _comparable(text: str) -> list[str]:
+    """Drop what differs between any two runs: the log path and the elapsed time."""
+    lines = [ln for ln in text.splitlines() if not ln.startswith("log=")]
+    return [re.sub(r" in \d+\.\d+s$", " in <elapsed>", ln) for ln in lines]
 
 
 def test_no_progress_still_prints_summary_and_writes_log(fake_ctx, tmp_path: Path, capsys):
@@ -93,4 +96,4 @@ def test_no_progress_matches_the_progress_summary(fake_ctx, tmp_path: Path, caps
     quiet = capsys.readouterr().out
     sync_cmd.run(fake_ctx, _args(home))
     loud = capsys.readouterr().out
-    assert _without_log_line(quiet) == _without_log_line(loud)
+    assert _comparable(quiet) == _comparable(loud)
