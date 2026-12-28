@@ -10,19 +10,28 @@ from maccluster.constants import SYNC_DEV_WIFI_TOP, TIMEOUT_SYNC
 from maccluster.errors import CliError
 from maccluster.render.json_out import dumps, to_jsonable
 from maccluster.render.progress import NullProgress, SyncProgress
+from maccluster.render.sync_close import transfer_block
+from maccluster.services import sync_docsync
+from maccluster.services.sync_engine import sync_tree
 from maccluster.services.sync_history import format_last_run, read_last_run
 from maccluster.services.sync_mcprt import run_mcprt
 from maccluster.services.sync_service import (
     exit_code_for_sync,
     normalize_sync_target,
     resolve_sync_tree,
-    sync_home,
 )
 from maccluster.services.sync_wifi import (
     intersect_repos_with_includes,
     list_recent_repos,
     merge_sync_results,
 )
+
+
+def _docsync_selected(engine: str | None) -> bool:
+    try:
+        return sync_docsync.resolve_engine(engine, [])[0] == "docsync"
+    except Exception:
+        return False
 
 
 def _render_plain(result) -> str:
@@ -34,6 +43,9 @@ def _render_plain(result) -> str:
     ]
     if result.includes:
         lines.append(f"includes={', '.join(result.includes)}")
+    if getattr(result, "local_inventory_partial", False):
+        note = getattr(result, "local_inventory_note", "") or "PARTIAL local inventory"
+        lines.append(f"WARNING: {note}")
     if getattr(result, "wifi_repos", ()):
         lines.append(f"wifi_repos={', '.join(result.wifi_repos)}")
     mcprt = getattr(result, "mcprt", None)
@@ -104,14 +116,27 @@ def _render_plain(result) -> str:
             if result.compare_only
             else "(dry-run — no files written)"
         )
+    lines.append(transfer_block(result))
     return "\n".join(lines)
+
+
+def _run_setup(ctx: AppContext, args) -> int:
+    from maccluster.services.sync_setup import render_setup, setup
+
+    result = setup(
+        ctx, dry_run=bool(getattr(args, "dry_run", False)), node=getattr(args, "node", None)
+    )
+    print(dumps("sync", to_jsonable(result)) if ctx.json_mode else render_setup(result))
+    return result.exit_code
 
 
 def run(ctx: AppContext, args) -> int:
     action = normalize_sync_target(getattr(args, "sync_action", None))
+    if action == "setup":
+        return _run_setup(ctx, args)
     if action not in ("home", "dev"):
         raise CliError(
-            "sync requires a target: maccluster sync home|dev  (see --help)",
+            "sync requires a target: maccluster sync home|dev|setup  (see --help)",
             exit_code=2,
         )
 
@@ -189,10 +214,18 @@ def run(ctx: AppContext, args) -> int:
         identical=bool(getattr(args, "identical", False)),
         icloud_timeout_per_file=float(getattr(args, "icloud_timeout", 20.0) or 20.0),
         icloud_max_seconds=float(getattr(args, "icloud_max_seconds", 900.0) or 900.0),
+        allow_partial_inventory=bool(getattr(args, "allow_partial_inventory", False)),
     )
 
+    engine = getattr(args, "engine", None)
+    kwargs["engine"] = engine
+    kwargs["force_deletes"] = bool(getattr(args, "force_deletes", False))
     run_tb = not wifi_only
     run_wifi = action == "dev" and not no_wifi and wifi_top > 0 and transport is None
+    if run_wifi and run_tb and _docsync_selected(engine):
+        # docsync resolves Thunderbolt first and falls back to the .local names per peer,
+        # so the extra Wi-Fi top-N pass of the ditto engine is not needed.
+        run_wifi = False
     wifi_repos: tuple[str, ...] = ()
     if run_wifi:
         wifi_repos = list_recent_repos(tree, limit=wifi_top)
@@ -227,10 +260,10 @@ def run(ctx: AppContext, args) -> int:
 
     results = []
     if run_tb:
-        results.append(sync_home(ctx, **kwargs, via="tb"))
+        results.append(sync_tree(ctx, **kwargs, via="tb"))
     if run_wifi:
         results.append(
-            sync_home(
+            sync_tree(
                 ctx,
                 **{
                     **kwargs,

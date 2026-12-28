@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from maccluster.domain.enums import NodeRole
 from maccluster.domain.models import (
     ClusterConfig,
@@ -147,6 +149,38 @@ def render_status(snap: HealthSnapshot) -> str:
         hb = snap.heal_heartbeat
         stale = "stale" if hb.stale else "fresh"
         lines.append(f"heal: heartbeat={stale} — {sanitize(hb.detail)}")
+    try:
+        from maccluster.services.sync_safetynet import (
+            DEFAULT_KEEP_RUNS,
+            DEFAULT_MAX_AGE_DAYS,
+            DEFAULT_MAX_BYTES,
+            safetynet_usage,
+        )
+
+        n_runs, n_bytes = safetynet_usage()
+        if n_runs:
+            flag = (
+                "  ⚠ over policy"
+                if (n_runs > DEFAULT_KEEP_RUNS or n_bytes > DEFAULT_MAX_BYTES)
+                else ""
+            )
+            lines.append(
+                f"safetynet: {n_runs} runs, {n_bytes / 1024**3:.1f} GB in ~/.maccluster-safetynet "
+                f"(policy: keep {DEFAULT_KEEP_RUNS}, {DEFAULT_MAX_AGE_DAYS} d, {DEFAULT_MAX_BYTES // 1024**3} GB){flag}"
+            )
+    except Exception:
+        pass
+    try:
+        from maccluster.services.sync_docsync import ENGINE_ENV, docsync_version
+
+        ver = docsync_version()
+        mode = os.environ.get(ENGINE_ENV) or "auto"
+        engine = "ditto" if mode == "ditto" or ver is None else f"docsync {ver}"
+        lines.append(
+            f"sync engine: {engine}  (mode {mode}{'' if ver else ', docsync not installed'})"
+        )
+    except Exception:
+        pass
     for nh in snap.nodes:
         mark = "*" if snap.self_node_id and nh.node.id == snap.self_node_id else " "
         rtt = f" rtt={nh.rtt_ms:.1f}ms" if nh.rtt_ms is not None else ""

@@ -69,6 +69,9 @@ default) sets the order of the sync transport ladder — see
 
 | Command | Mutation | Notes |
 |---|---|---|
+| `automation run` | local + peers | Unattended updates, peer installation, healing, services and diagnostics. `--dry-run`, `--peer`, `--local-only`, `--no-update`; optional verified `--sync`. |
+| `automation install\|status\|uninstall` | LaunchAgent | Optional recurring maintenance with persisted options and per-step receipts. See [Automation](docs/AUTOMATION.md). |
+| `update` | local package | Build and verify an update from a local wheel/checkout or HTTPS archive; `--dry-run` plans without writes. |
 | `tb` | no | Thunderbolt ports, capability, speeds, peers |
 | `init` | config file | Template with subnet `10.42.0.0/24`; `--force` backups existing |
 | `config show` | no | Print resolved config |
@@ -90,6 +93,7 @@ default) sets the order of the sync transport ladder — see
 | `push` | files via SSH | Shortcut: **local → peer** Home + ~/Developer (same presets as `pull`). Use `--both` for two-way. |
 | `sync home` | files via arep/SSH | Two-way **Home** over the transport ladder **`rdma` → `tb` → `wifi`** (arep RDMA, then Apple ditto over SSH) + CCC-inspired options (compare, presets, SafetyNet, verify, policies). `--transport` forces one rung. See [`docs/SYNC-HOME.md`](docs/SYNC-HOME.md) |
 | `sync dev` | files via arep/SSH | **MCPRT** (merge + cpr + TestFlight) on recent git repos, then two-way **`~/Developer`** over the same ladder plus those repos over Wi-Fi (`.local`). Alias: `sync developer` |
+| `sync setup` | docsync config + agent on every node | Run on any one Mac: every node of cluster.toml gets docsync roots `documents` (top-level `path`), `desktop`, `llm-claude`/`llm-codex`/`llm-gemini` (`docsync roots add-llm`), peers = the other nodes by cluster.toml id (TB IP first, then `.local`), one agent `com.a321.docsync` (`docsync install-agent`, every 15 min, `--max-runtime 1800`), `com.maccluster.sync-home` removed, and a current `~/dotfiles` (cloned or fast-forwarded; a dirty or diverged clone is left alone). Old config kept as `config.toml.bak-<UTC stamp>`; a second run writes nothing. Needs maccluster >= 0.9.0 (docsync bundled) or docsync-lan >= 1.3.0 on each node (else: skipped, run `remote-install`). Unreachable nodes are skipped (exit 1). `--dry-run`, `--node NAME`. `doctor` then shows one `sync` finding per node |
 | `remote-install` | peer install | Install wheel+config on peer over **TB bridge only** (`10.42.0.x`, BindAddress Self-IP). See [`docs/REMOTE-INSTALL.md`](docs/REMOTE-INSTALL.md) |
 | `ssh-config` | OpenSSH | Write `~/.ssh/config.d/maccluster` so `10.42.0.*` uses bridge BindAddress |
 | `keychain show\|push\|pull\|delete\|push-peer` | Keychain | Local store + TB `push-peer`. See [`docs/KEYCHAIN.md`](docs/KEYCHAIN.md) |
@@ -233,6 +237,7 @@ make verify
 
 Tests use fixtures and fake adapters; no live 4-node cluster is required in CI.
 On non-macOS CI hosts set `MACCLUSTER_SKIP_PLATFORM_GUARD=1`.
+Tests isolate default home-directory state, locks and logs in temporary directories.
 
 ## FAQ
 

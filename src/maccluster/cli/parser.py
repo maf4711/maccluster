@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 
 from maccluster import __version__
+from maccluster.cli.sync_setup_parser import add_sync_parser
 from maccluster.constants import DEFAULT_MONITOR_INTERVAL_S, SYNC_DEV_WIFI_TOP
 from maccluster.domain.models import DEFAULT_TRANSPORT_PRIORITY
 
@@ -29,6 +30,21 @@ def _add_sync_tree_flags(
     remote_help: str,
 ) -> None:
     """Flags shared by `sync home` and `sync dev`."""
+    parser.add_argument(
+        "--engine",
+        choices=("auto", "docsync", "ditto"),
+        default=None,
+        help=(
+            "Sync engine: docsync (three-way: deletions, conflict copies, deletion guard, "
+            "SafetyNet) or ditto (newest-wins copy, no deletions). Default auto = docsync "
+            "when installed; env MACCLUSTER_SYNC_ENGINE"
+        ),
+    )
+    parser.add_argument(
+        "--force-deletes",
+        action="store_true",
+        help="docsync engine: apply more deletions than its deletion guard allows",
+    )
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -184,7 +200,16 @@ def _add_sync_tree_flags(
     parser.add_argument(
         "--no-progress",
         action="store_true",
-        help="Disable live progress bar (percent / path / speed)",
+        help="Disable live progress bar (summary + run log are still written)",
+    )
+    parser.add_argument(
+        "--allow-partial-inventory",
+        action="store_true",
+        help=(
+            "Transfer even when the local walk was truncated (time budget / hung "
+            "directories). Unscanned files look 'peer-only' to newest-wins and are "
+            "pulled back — off by default"
+        ),
     )
     parser.add_argument(
         "--force-icloud",
@@ -378,7 +403,12 @@ def _add_home_dev_transfer_flags(
     p.add_argument(
         "--no-progress",
         action="store_true",
-        help="Disable live progress bar",
+        help="Disable live progress bar (summary + run log are still written)",
+    )
+    p.add_argument(
+        "--allow-partial-inventory",
+        action="store_true",
+        help="Transfer even when the local walk was truncated (off by default)",
     )
     p.add_argument(
         "--force-icloud",
@@ -425,8 +455,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose errors")
 
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
+    from maccluster.cli.automation_parser import add_automation_parsers
+
+    add_automation_parsers(sub)
 
     sub.add_parser("tb", help="Show Thunderbolt hardware info")
+    # Dispatched before parsing (cli.main): everything after `docsync` goes to docsync's own CLI.
+    sub.add_parser("docsync", help="Bundled docsync sync engine CLI (same as `docsync ...`)")
 
     p_init = sub.add_parser(
         "init",
@@ -700,11 +735,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_home_dev_transfer_flags(p_push, command="push")
     _add_transport_flag(p_push)
 
-    p_sync = sub.add_parser(
-        "sync",
-        help="Sync data with peers over TB/SSH (home or ~/Developer)",
-    )
-    sync_sub = p_sync.add_subparsers(dest="sync_action", metavar="TARGET")
+    sync_sub = add_sync_parser(sub)
     p_home = sync_sub.add_parser(
         "home",
         help=(

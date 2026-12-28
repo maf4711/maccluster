@@ -25,6 +25,8 @@ LAUNCH_AGENT_WATCHDOG_LABEL = "com.maccluster.heal-watchdog"
 LAUNCH_AGENT_WATCHDOG_PLIST = "com.maccluster.heal-watchdog.plist"
 LAUNCH_AGENT_SYNC_LABEL = "com.maccluster.sync-home"
 LAUNCH_AGENT_SYNC_PLIST = "com.maccluster.sync-home.plist"
+# Operator pause of docsync on a node: while it exists, setup never (re)installs com.a321.docsync.
+DOCSYNC_HOLD_FILE = "~/.cache/docsync.hold"
 DEFAULT_SYNC_INTERVAL_S = 3600
 MIN_SYNC_INTERVAL_S = 300
 DEFAULT_WATCHDOG_INTERVAL_S = 60
@@ -85,6 +87,9 @@ ALLOWLIST_BASENAMES = frozenset(
 # doctor --host thresholds
 DISK_FREE_WARN_GIB = 20.0
 NTP_OFFSET_WARN_S = 2.0
+# a peer that sleeps sooner than this can doze mid-sync (node-b sleep=1 broke the
+# cluster daily); sleep=0 means "never sleeps" and is fine for a cluster node
+SLEEP_WARN_MIN_MINUTES = 30
 
 # Keychain (local login keychain only — security cannot create iCloud-sync items)
 KEYCHAIN_SERVICE_CONFIG = "ai.maccluster.cluster-config"
@@ -125,6 +130,10 @@ SYNC_HOME_EXCLUDES: tuple[str, ...] = (
     ".orbstack/",
     ".docker/",
     ".grok/sessions/",
+    # Dated backup dumps (e.g. "Documents-Backup-2026-07-12"): sync never
+    # deletes, so a local cleanup on one machine keeps getting undone by the
+    # next pull as long as a peer still has the folder. Keep these local-only.
+    "**/*-Backup-20*/",
 )
 
 # Extra excludes when the tree root is ~/Developer (`maccluster sync dev`)

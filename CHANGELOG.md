@@ -1,6 +1,211 @@
 # Changelog
 
-## Unreleased
+## 0.9.2 — 2026-11-26
+
+The bundled docsync engine is 1.3.11. Every plain-text Abschluss now states
+what moved, where, and how much, including a run that moved nothing.
+
+### Added
+- `maccluster sync home` and `maccluster sync dev` end with a transfer block:
+  `what`, `where`, and `how much` per root. When the engine did not name roots,
+  the block uses the include list (or the target plus the local home). Dry-run
+  and compare-only label it `transfer: planned (nothing written)`.
+- `maccluster sync --last` prints the same block from the run log. Older logs
+  without per-root counts still print the peer totals.
+- The docsync `══ TOTAL` block names the same three facts per root.
+
+## 0.9.1 — 2026-11-25
+
+The bundled docsync engine is 1.3.10. `maccluster sync home` on node-a was still
+on 1.3.9, so a peer whose Bonjour name grew a new suffix (`CM-KWFVR7JGW3-3000`)
+stayed unreachable on the Thunderbolt bridge. node-c already had 1.3.10 as an
+injected `docsync-lan`; installing 0.9.0 there would have downgraded it.
+
+### Changed
+- Bundled docsync 1.3.10: every configured hostname is queried on the Thunderbolt
+  bridge, then a same-base Bonjour instance on that bridge (`_companion-link._tcp`
+  / `_airplay._tcp`) is resolved to the live `.local` name. Wi-Fi answers stay ignored.
+
+## 0.9.0 — 2026-11-25
+
+maccluster and docsync are now one distribution. The docsync engine (formerly the separate
+`docsync-lan` package, repo maf4711/docsync, now archived) lives in `packages/docsync` and was
+merged with its full git history (`git subtree`). Engine version stays docsync 1.3.9.
+
+Rollout: `maccluster update` (or `remote-install`) on every node. Both remove an injected
+`docsync-lan` before reinstalling, so its file list can never delete the bundled engine.
+Launch agents keep calling `python -m docsync`: no plist changes.
+
+### Added
+- The maccluster wheel ships the `docsync` package and the `docsync` command.
+- `maccluster docsync …` runs the bundled docsync CLI with the rest of the command line.
+
+### Changed
+- `remote-install` no longer looks for, copies or injects a `docsync_lan-*.whl`. The engine
+  comes with the maccluster wheel (`ok; engine docsync bundled`).
+- `maccluster update`, `remote-install` and `install.sh` uninstall a legacy `docsync-lan`
+  (pipx: `pipx uninject maccluster docsync-lan`) before the force-reinstall.
+- CI also runs docsync's own test suite (macOS) and smoke-tests `maccluster docsync --version`
+  and `docsync --version` from the built artifacts.
+
+### Removed
+- `find_docsync_wheel`, `inject_script`, `MACCLUSTER_DOCSYNC_WHEEL` and `MACCLUSTER_DOCSYNC_SRC`.
+
+## 0.8.1 — 2026-11-25
+
+Rollout: together with docsync-lan >= 1.3.7, which honours the same hold file in its own heal and install-agent.
+
+### Changed
+- `maccluster sync setup` never reinstalls the docsync agent while `~/.cache/docsync.hold` exists on a node or `launchctl print-disabled` lists `com.a321.docsync` as disabled. The node reports `agent: held — <reason>` or `agent: disabled — …` with ok=True; an agent still loaded under a hold is left running and reported.
+- `maccluster doctor` shows `docsync paused (hold|disabled): <reason>` instead of a broken agent.
+- A paused node keeps `com.maccluster.sync-home`; setup no longer retires it there.
+
+## 0.8.0 — 2026-11-08
+
+Rollout: install together with docsync-lan >= 1.3.0 on every node (`MACCLUSTER_SRC=~/Developer/maccluster maccluster remote-install <ip>`), then `maccluster sync setup --dry-run`, then `maccluster sync setup`.
+
+### Added
+- `maccluster sync setup [--dry-run] [--node NAME]`: from any one Mac, gives every node of
+  cluster.toml the same docsync set-up — roots `documents` (the top-level `path`), `desktop`,
+  `llm-claude`, `llm-codex`, `llm-gemini` (via `docsync roots add-llm`); peers = the other nodes
+  by their cluster.toml ids with the Thunderbolt address first and the `.local` names after it;
+  one launchd agent `com.a321.docsync` (`docsync install-agent --interval 15`, verified to run
+  with `--max-runtime 1800`); `com.maccluster.sync-home` booted out and its plist removed; and
+  `~/dotfiles` cloned or fast-forwarded (a dirty, diverged or unpushed clone is left unchanged
+  and named). All other config keys and comments stay; the old file is kept as
+  `config.toml.bak-<UTC stamp>`. A node that is unreachable (TB IP and `.local`, 5 s each),
+  runs docsync < 1.3.0 or lacks `roots add-llm`/`icloud-check` (skip message names
+  `remote-install`), or holds the docsync run lock for 60 s is skipped and the command exits 1.
+  A second run on a set-up cluster writes nothing. A `com.a321.docsync` that runs any other
+  program (a repo shim, a separate docsync-lan pipx venv on 1.2.x) is booted out before llm-*
+  roots are written and replaced by one on the probed interpreter; if it cannot be booted out
+  the node is skipped. Other docsync installs older than 1.3.0 are named
+  (`stale docsync <version> at <path> on <node> — upgrade or remove`). `com.maccluster.sync-home`
+  is removed only after the docsync agent is confirmed loaded. A paused foreign agent plist
+  is moved out of LaunchAgents to
+  `~/Library/LaunchAgents.disabled/com.a321.docsync.plist.foreign-<UTC stamp>` before llm-* roots
+  are written. The run-lock probe
+  counts a record as busy only when its pid is alive and started no later than the record. An old peer whose hosts match a
+  cluster node under another name skips the node (`peer <old> would be renamed to <id>`).
+- `doctor`: finding `sync` per node — agent loaded and last exit code, age of the last
+  successful docsync run (warning above 2 h; dry-run and all-busy reports do not count), a warning when `com.a321.docsync` runs another program than maccluster's docsync or a docsync < 1.3.0, the stored `icloud-<node>.json` result and the
+  `~/dotfiles` state. An unreachable peer is a warning and never changes doctor's exit code.
+- Deadline expiry writes every thread stack to `~/Library/Logs/maccluster/deadline-<UTC stamp>.txt`
+  (docsync `watchdog.dump_stacks`, else `faulthandler`) before exit 4; stderr names the file.
+
+### Changed
+- The docsync engine gets the run's `--timeout` as `SyncRequest.max_runtime` (docsync-lan
+  >= 1.3), so its peer lock lasts the whole maccluster run (timeout + 60 s) instead of aborting
+  runs over 31 min with `peer lock lost`. Older engines are detected and run as before.
+
+## 0.7.6 — 2026-11-07
+
+### Added
+- docsync engine runs under a process deadline: `sync home|dev --timeout` (default 3600 s)
+  bounds the docsync run; on expiry maccluster ends its rsync/ssh children and exits 4, which
+  releases the docsync run lock (a launchd run slept 12 min holding it on 2026-11-07). Needs
+  docsync-lan >= 1.2 (`docsync.watchdog`); older engines run without a deadline and say so.
+  Under `maccluster automation` the deadline is the step timeout (default 600 s); on expiry
+  the automation process ends too and skips its remaining steps.
+
+## 0.7.5 — 2026-11-07
+
+### Fixed
+- `remote-install` no longer reports a successful install as rc=1 when `doctor`/`status`
+  find the cluster not fully healthy at that moment; that is printed as a warning. Only heal
+  and service install decide the result.
+- Every remote install transcript is saved to `~/Library/Logs/maccluster/remote-install-<peer>-<time>-rc<N>.log`
+  and a failure names its reason and the log path.
+
+## 0.7.4 — 2026-11-07
+
+### Fixed
+- `remote-install` waits up to 60 s for the shared installation lock instead of 1 s
+  (`MACCLUSTER_INSTALL_LOCK_WAIT`), and a failed install now names the peer script's reason
+  instead of only `rc=1` (node-b failed once without a message; the retry succeeded).
+
+## 0.7.3 — 2026-11-07
+
+### Fixed
+- docsync engine leaves machine state alone: `.ssh` (authorized_keys, known_hosts) and the
+  whole `.config` (cluster.toml, docsync config, app credentials) are no longer synced
+  three-way; named sub-folders such as `--include .config/fish/` still are. A dry run had
+  planned 723 conflict copies in ~/.config and overwriting authorized_keys between Macs.
+
+## 0.7.2 — 2026-11-07
+
+### Fixed
+- docsync engine leaves git working trees to git: `sync dev` uses ditto in `auto`, and
+  `sync home` skips the `Developer/` root (a first three-way sync planned 8,459 conflict
+  copies inside repositories).
+- docsync engine never syncs `*.app` / `*.xcarchive` (a first sync planned ~297,000 files
+  from three Xcode.app copies in Downloads).
+- SafetyNet usage counts hardlinked files once (node-a showed 1.6 TB for 274 GB on disk).
+
+## 0.7.1 — 2026-11-07
+
+### Fixed
+- The docsync adapter no longer imports docsync when an engine api is injected, so the
+  test suite passes on machines without docsync-lan (CI).
+
+## 0.7.0 — 2026-11-07
+
+### Added
+- `sync home|dev --engine docsync|ditto|auto` (env `MACCLUSTER_SYNC_ENGINE`): the docsync
+  engine (docsync-lan >= 1.1) syncs every include root three-way with a per-peer base, so
+  deletions and renames propagate, conflicting edits keep both copies, more than 25 deletions
+  are held back (`--force-deletes`), overwritten files go to a SafetyNet with retention, and
+  peers run in parallel. Thunderbolt address first (bound to this Mac's bridge IP), `.local`
+  names as fallback, so `sync dev` no longer needs the extra Wi-Fi pass. `auto` uses docsync
+  when installed and falls back to ditto for options only ditto has (push/pull-only, rdma,
+  larger/skip-conflict policies, force-icloud/identical, quick/max-files/max-bytes).
+- `remote-install` ships the docsync-lan wheel next to maccluster's (digest-checked
+  `pipx inject`); `status` shows the active sync engine.
+
+### Why
+- ditto newest-wins over `~/Developer` overwrote a git working tree on this Mac with an older
+  peer copy during development (2026-11-07); it never deletes and cannot see conflicts.
+
+### Fixed
+- SafetyNet retention: prune on every real sync (push-only included) and on each heal
+  tick, with age (14 d) and size (20 GB) limits next to the run count (5). node-a had
+  accumulated 274 GB in 36 run directories. `maccluster status` shows the usage and flags
+  it when over policy.
+
+## 0.6.0 — 2026-09-21
+
+### Added
+- Scheduled fleet maintenance, package updates and saved automation settings.
+- SHA-256 pinning for local release wheels and retained artifacts for verified
+  local package recovery after failed updates.
+- Shared installation locks for remote bootstrap and local maintenance.
+- Packaging smoke tests, Python 3.13 CI coverage and scheduled dependency audits.
+
+### Fixed
+- Stop fleet package updates and optional sync after an unsuccessful peer update,
+  while continuing local diagnostics and independent healing-only runs.
+- Harden process streaming, launchagent failures and sync path handling.
+
+### Limitations
+- Recovery requires a verified predecessor; no remote or timeout rollback.
+- Release wheels remain opt-in; the default update source is still main.
+
+## 0.5.0 — 2026-08-30
+
+### Added
+- Per-peer Thunderbolt link rate in `status` / `speedtest` (each cable's own
+  negotiated speed, not a single cluster-wide number).
+- `maccluster bench --compare` and doctor fold `arep`'s bench-history.jsonl.
+- Doctor warns when a fleet peer can doze mid-sync (`pmset` sleep / Power Nap)
+  and that warning degrades the fleet exit code.
+
+### Fixed
+- Local inventory lists directories through one pooled helper (~51× on a
+  real home tree); a partial walk cannot drive a newest-wins transfer.
+- Progress percent is monotonic; planned totals reset the counters they
+  replace; `--allow-partial-inventory` is reachable from pull/push too.
+- Dated backup-dump folders stay out of home sync; SafetyNet run dirs prune
+  to the last 5.
 
 ## 0.4.0 — 2026-08-30
 
@@ -433,3 +638,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional `iperf3` bandwidth bench and optional SSH peer probes.
 - Plaintext symbols + optional rich monitor; `--json` with `schema_version`.
 - Exit codes: 0 ok, 1 error, 2 usage, 3 degraded.
+# Unreleased
+
+- Add unattended cluster maintenance, local updates, optional persisted schedules,
+  structured receipts, and opt-in verified home sync.
+- Verify and reuse one wheel across peers; preserve existing peer configuration
+  during automation, honor remote `--no-config`, and make remote dry runs inert.
+- Report LaunchAgent activation failures and reuse unchanged loaded services.
+- Use kernel-backed mutation locks, enforce transfer deadlines across child
+  processes, validate heartbeat data, and write heartbeats atomically.
+- Keep SafetyNet backups independent of overwritten files, reject unsafe sync
+  paths, and include file/directory symlinks consistently in inventory.
+- Isolate test home-directory state and add failure-path regression coverage.
